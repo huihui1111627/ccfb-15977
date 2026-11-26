@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time-triggered control network · gate timetable</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --line: #2a2f3a;
+    --ink: #e6e8ee; --muted: #8b93a7; --accent: #4ea1ff; --ok: #3ddc84;
+    --warn: #ffb454; --bad: #ff5c6c; --skew: #6b5cff; --bg2: #2f7d4f;
+    --tx: #4ea1ff; --guard: #ffb454; --margin: #6b5cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 13px/1.45 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line);
+    display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  main { padding: 16px 20px 60px; }
+  select, button { background: var(--panel2); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px;
+    font: inherit; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #21406e; border-color: #35619e; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; margin: 14px 0 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; }
+  .card .k { color: var(--muted); font-size: 11px; text-transform: uppercase;
+    letter-spacing: .5px; }
+  .card .v { font-size: 19px; font-weight: 600; margin-top: 3px; }
+  .card .v small { font-size: 12px; color: var(--muted); font-weight: 400; }
+  section { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; margin-bottom: 16px; overflow: hidden; }
+  section > h2 { font-size: 13px; margin: 0; padding: 11px 14px;
+    border-bottom: 1px solid var(--line); font-weight: 600;
+    display: flex; justify-content: space-between; align-items: center; }
+  section > h2 .hint { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .pad { padding: 12px 14px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px;
+    color: var(--muted); }
+  .sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
+    vertical-align: -1px; margin-right: 5px; }
+  canvas { display: block; width: 100%; }
+  .portList { max-height: 560px; overflow-y: auto; }
+  .port { border-top: 1px solid var(--line); }
+  .port:first-child { border-top: none; }
+  .port .head { display: flex; gap: 10px; align-items: baseline;
+    padding: 8px 14px 4px; }
+  .port .head .name { font-weight: 600; }
+  .port .head .util { color: var(--muted); font-size: 12px; }
+  .bar { height: 22px; margin: 0 14px 10px; position: relative;
+    background: var(--panel2); border-radius: 5px; overflow: hidden; }
+  .bar .seg { position: absolute; top: 0; bottom: 0; }
+  .flowTable { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .flowTable th, .flowTable td { text-align: left; padding: 6px 10px;
+    border-top: 1px solid var(--line); white-space: nowrap; }
+  .flowTable th { color: var(--muted); font-weight: 500; font-size: 11px;
+    text-transform: uppercase; letter-spacing: .4px; }
+  .flowTable tr:hover td { background: var(--panel2); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 999px;
+    font-size: 11px; border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); border-color: #255c3c; background: #12261b; }
+  .pill.bad { color: var(--bad); border-color: #5c2530; background: #2a1216; }
+  .timelineWrap { overflow-x: auto; }
+  .timeline { min-width: 900px; }
+  .tlRow { display: flex; align-items: stretch; border-top: 1px solid var(--line); }
+  .tlRow:first-child { border-top: none; }
+  .tlLabel { width: 190px; flex: none; padding: 6px 10px; font-size: 12px;
+    color: var(--muted); border-right: 1px solid var(--line); }
+  .tlLabel b { color: var(--ink); font-weight: 600; display: block;
+    font-size: 12px; }
+  .tlChart { flex: 1; position: relative; min-height: 34px; }
+  .tlChart canvas { height: 34px; }
+  .tlCols { display: flex; }
+  .tlCols .tlLabel { padding: 4px 10px 8px; }
+  .tlCols .tlChart { min-height: 18px; }
+  .empty { color: var(--muted); padding: 18px 14px; }
+  .err { color: var(--bad); padding: 12px 14px; }
+  .muted { color: var(--muted); }
+  .tooltip { position: fixed; pointer-events: none; background: #0a0c10;
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px;
+    font-size: 12px; z-index: 50; display: none; max-width: 360px;
+    box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  .tooltip b { color: var(--accent); }
+  .scroll { max-height: 460px; overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Time-triggered control network · gate timetable</h1>
+  <span class="sub">periodic control flows over a switched Ethernet</span>
+  <span style="flex:1"></span>
+  <div class="row">
+    <select id="scenarioSel"></select>
+    <button id="loadBtn">Load</button>
+    <label class="muted row" style="gap:6px">
+      simulate
+      <input id="cycles" type="number" value="500" min="1" max="20000"
+             style="width:82px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit">
+      cycles
+    </label>
+    <button id="simBtn" class="primary">Run simulator</button>
+    <label class="muted row" style="gap:6px">
+      <input id="skewChk" type="checkbox"> worst-case clock skew
+    </label>
+    <span style="width:1px;height:22px;background:var(--line)"></span>
+    <select id="flowSel" title="flow to delete or clone" style="max-width:150px"></select>
+    <button id="delBtn" title="remove the selected flow; other flows must not move">Delete flow</button>
+    <button id="addBtn" title="clone the selected flow into the first free gap; other flows must not move">Clone flow</button>
+    <label class="muted row" style="gap:6px" title="when a clone does not fit, re-place the fewest contending flows instead of refusing">
+      <input id="minMoveChk" type="checkbox"> allow min move
+    </label>
+  </div>
+</header>
+<main>
+  <div id="status" class="muted">Loading…</div>
+  <div id="contents" style="display:none">
+    <div class="cards" id="cards"></div>
+    <div id="changeBanner" style="display:none"></div>
+
+    <section>
+      <h2>Gate timetable — per egress port
+        <span class="hint" id="tlHint"></span></h2>
+      <div class="pad">
+        <div class="legend" style="margin-bottom:8px">
+          <span><i class="sw" style="background:var(--tx)"></i>control queue open (frame on the wire)</span>
+          <span><i class="sw" style="background:var(--guard)"></i>background queue closed early (guard)</span>
+          <span><i class="sw" style="background:var(--margin)"></i>clock-skew margin (queue closed)</span>
+          <span><i class="sw" style="background:var(--bg2)"></i>background queue open</span>
+        </div>
+        <div class="timelineWrap"><div class="timeline" id="timeline"></div></div>
+        <div class="muted" style="font-size:12px;margin-top:8px">
+          Each row is one physical egress port. Green spans are the background
+          queue being open; every coloured sliver is a control window. The
+          gates repeat every hyper-period.
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Per-flow hop timing <span class="hint" id="hopHint"></span></h2>
+      <div class="pad">
+        <div class="scroll"><canvas id="flowCanvas"></canvas></div>
+        <div style="overflow:auto;margin-top:10px"><table class="flowTable" id="hopTable"></table></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Flows <span class="hint">deadlines and measured latency</span></h2>
+      <div style="overflow:auto"><table class="flowTable" id="flowTable"></table></div>
+    </section>
+
+    <section>
+      <h2>Ports <span class="hint">reservation and background breakdown</span></h2>
+      <div style="overflow:auto"><table class="flowTable" id="portTable"></table></div>
+    </section>
+
+    <section id="simSection" style="display:none">
+      <h2>Simulator <span class="hint" id="simHint"></span></h2>
+      <div class="pad" id="simBody"></div>
+    </section>
+  </div>
+</main>
+<div class="tooltip" id="tip"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const HUE = ["#4ea1ff","#3ddc84","#ffb454","#ff6fb5","#6b5cff","#26c6da",
+             "#f06292","#9ccc65","#ba68c8","#ff8a65","#4db6ac","#fff176"];
+
+let catalog = [];
+let payload = null;
+let flowColor = {};
+
+async function init() {
+  const r = await fetch("/api/catalog");
+  catalog = await r.json();
+  const sel = $("scenarioSel");
+  sel.innerHTML = catalog.map((c) =>
+    `<option value="${c.index}">${escapeHtml(c.name)}</option>`).join("");
+  sel.onchange = load;
+  $("loadBtn").onclick = load;
+  $("simBtn").onclick = runSim;
+  $("delBtn").onclick = () => editFlow("delete");
+  $("addBtn").onclick = () => editFlow("add");
+  // Deep links: ?index=3&cycles=500&sim=1&skew=1
+  const q = new URLSearchParams(location.search);
+  if (q.has("index")) {
+    const i = +q.get("index");
+    if (i >= 0 && i < catalog.length) sel.value = String(i);
+  }
+  if (q.has("cycles")) $("cycles").value = q.get("cycles");
+  if (q.get("skew") === "1") $("skewChk").checked = true;
+  load().then(() => { if (q.get("sim") === "1") runSim(); });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, (c) =>
+    ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+}
+
+async function load() {
+  const idx = +$("scenarioSel").value;
+  $("status").textContent = "Solving…";
+  $("contents").style.display = "none";
+  const r = await fetch("/api/scenario?index=" + idx);
+  payload = await r.json();
+  render();
+}
+
+async function runSim() {
+  if (!payload) return;
+  const idx = +$("scenarioSel").value;
+  const cycles = Math.max(1, Math.min(20000, +$("cycles").value || 500));
+  $("simBtn").disabled = true;
+  $("status").textContent = "Running simulator for " + cycles + " cycles…";
+  try {
+    const r = await fetch("/api/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index: idx, cycles, skew: $("skewChk").checked }),
+    });
+    const simPayload = await r.json();
+    if (simPayload.error) {
+      $("status").textContent = "Simulator error: " + simPayload.error;
+      return;
+    }
+    payload = simPayload;
+    render();
+  } finally {
+    $("simBtn").disabled = false;
+  }
+}
+
+async function editFlow(op) {
+  if (!payload || !payload.table) return;
+  const idx = +$("scenarioSel").value;
+  const flow = $("flowSel").value;
+  $("status").textContent = (op === "add" ? "Cloning " : "Deleting ") + flow + "…";
+  const r = await fetch("/api/edit", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ index: idx, op, flow, template: flow, min_move: $("minMoveChk").checked }),
+  });
+  const out = await r.json();
+  if (out.error) { $("status").innerHTML = `<span class="err">${escapeHtml(out.error)}</span>`; return; }
+  if (out.ok === false) {
+    renderChangeBanner({ op, flow, undone: true, note: out.note, moved: out.moved || [] });
+    $("status").textContent = "Edit refused; table unchanged.";
+    return;
+  }
+  payload = out;
+  render();
+}
+
+function renderChangeBanner(ch) {
+  const el = $("changeBanner");
+  if (!ch) { el.style.display = "none"; el.innerHTML = ""; return; }
+  const verb = ch.op === "add" ? "Added" : "Deleted";
+  const moved = (ch.moved || []).length;
+  const tone = ch.undone ? "bad" : (moved ? "warn" : "ok");
+  const detail = ch.undone
+    ? `refused: ${escapeHtml(ch.note || "cannot honour without moving existing flows")}. The table is unchanged.`
+    : `${verb} <b>${escapeHtml(ch.flow || ch.new_flow || "")}</b>. ` +
+      (moved === 0
+        ? "No other flow moved — every existing instant is preserved."
+        : `${moved} existing flow(s) re-placed` +
+          (ch.evicted && ch.evicted.length ? ` (evicted: ${ch.evicted.map(escapeHtml).join(", ")})` : "") +
+          `: ` + (ch.moved||[]).map((m)=>`${escapeHtml(m.id)} (offset ${fmtNs(m.old_offset_ns)}→${fmtNs(m.new_offset_ns)})`).join(", "));
+  el.style.display = "block";
+  el.innerHTML = `<div class="card" style="border-color:var(--${tone==="ok"?"ok":tone==="bad"?"bad":"warn"});margin:0 0 14px">
+    <div class="k">incremental edit</div><div class="v" style="font-size:13px">${detail}</div></div>`;
+}
+
+function render() {
+  const p = payload;
+  if (!p) return;
+  if (p.error) {
+    $("status").innerHTML = `<span class="err">${escapeHtml(p.error)}</span>`;
+    $("contents").style.display = "none";
+    return;
+  }
+  const t = p.table;
+  p.table.flows.forEach((f, i) => flowColor[f.id] = HUE[i % HUE.length]);
+  $("status").textContent = "";
+  $("contents").style.display = "block";
+  renderChangeBanner(p.change || null);
+  const fs = $("flowSel");
+  const cur = fs.value;
+  fs.innerHTML = p.table.flows.map((f)=>`<option value="${escapeHtml(f.id)}">${escapeHtml(f.id)}</option>`).join("");
+  if (cur && p.table.flows.some((f)=>f.id===cur)) fs.value = cur;
+  renderCards();
+  renderGateTimeline();
+  renderHopTiming();
+  renderFlowTable();
+  renderPortTable();
+  renderSim();
+}
+
+function fmtNs(ns, digits = 0) {
+  if (ns == null || isNaN(ns)) return "–";
+  const abs = Math.abs(ns);
+  if (abs >= 1e9) return (ns / 1e9).toFixed(3) + " s";
+  if (abs >= 1e6) return (ns / 1e6).toFixed(digits ? 3 : 2) + " ms";
+  if (abs >= 1e3) return (ns / 1e3).toFixed(digits ? 3 : 1) + " µs";
+  return ns + " ns";
+}
+
+function pct(x) { return (x == null ? "–" : x.toFixed(1) + "%"); }
+
+function renderCards() {
+  const p = payload, s = p.stats, t = p.table;
+  const flows = t.flows.length;
+  const infeasible = !t.feasible;
+  let verify = "";
+  if (p.verify) {
+    verify = p.verify.ok
+      ? `<span class="pill ok">table verified</span>`
+      : `<span class="pill bad">${p.verify.problems.length} problem(s)</span>`;
+  }
+  const cards = [
+    ["Flows", `${flows}`, infeasible ? `<small>${t.unscheduled.length} unscheduled</small>` : ""],
+    ["Hyper-period", fmtNs(t.hyper_period_ns), `<small>${(t.hyper_period_ns / 1e6).toFixed(1)} ms</small>`],
+    ["Gate tick", fmtNs(t.tick_ns), ""],
+    ["Control load", pct(s.utilisation_pct), `<small>of reserved port time</small>`],
+    ["Skew margin", fmtNs(s.margin_ns), `<small>${pct(s.port_ns ? 100*s.margin_ns/s.port_ns : 0)} of capacity</small>`],
+    ["Worst port gaps", `${s.max_fragments}`, `<small>largest ${fmtNs(s.largest_gap_ns)}</small>`],
+    ["Check", verify, ""],
+  ];
+  $("cards").innerHTML = cards.map(([k, v, sub]) =>
+    `<div class="card"><div class="k">${k}</div><div class="v">${v} ${sub || ""}</div></div>`
+  ).join("");
+  if (infeasible) {
+    $("cards").insertAdjacentHTML("beforeend",
+      `<div class="card" style="grid-column:1/-1;border-color:#5c2530;background:#2a1216">
+        <div class="k" style="color:var(--bad)">infeasible</div>
+        <div class="v" style="font-size:14px">could not place: ${t.unscheduled.map(escapeHtml).join(", ")}</div></div>`);
+  }
+}
+
+// --- Gate timeline: one row per physical egress port -----------------------
+function renderGateTimeline() {
+  const t = payload.table, H = t.hyper_period_ns;
+  $("tlHint").textContent = `hyper-period ${fmtNs(H)} · ${t.ports.length} ports`;
+  let html = `<div class="tlRow tlCols"><div class="tlLabel">port</div>
+    <div class="tlChart"><canvas data-role="axis" height="18"></canvas></div></div>`;
+  for (const pv of t.ports) {
+    html += `<div class="tlRow"><div class="tlLabel">
+      <b>${escapeHtml(pv.node)} → ${escapeHtml(pv.toward)}</b>
+      reserved ${pct(pv.util_pct)} · bg open ${pct(100*(pv.capacity_ns-pv.reserved_ns)/pv.capacity_ns)}</div>
+      <div class="tlChart"><canvas data-port="${escapeHtml(pv.key)}" height="30"></canvas></div></div>`;
+  }
+  $("timeline").innerHTML = html;
+  $("timeline").querySelectorAll("canvas").forEach((cv) => {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(400, cv.clientWidth), h = +cv.getAttribute("height");
+    cv.width = w * dpr; cv.height = h * dpr;
+    cv.style.width = w + "px"; cv.style.height = h + "px";
+    const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    if (cv.dataset.role === "axis") { drawAxis(ctx, w, h, H); return; }
+    const pv = t.ports.find((x) => x.key === cv.dataset.port);
+    drawPortRow(ctx, w, h, H, pv);
+  });
+  attachPortTips();
+}
+
+function xOf(ns, w, H) { return 6 + (ns / H) * (w - 12); }
+
+function drawAxis(ctx, w, h, H) {
+  const ticks = niceTicks(H, 8);
+  ctx.strokeStyle = "#2a2f3a"; ctx.fillStyle = "#8b93a7";
+  ctx.font = "10px ui-sans-serif"; ctx.textAlign = "center";
+  for (const tk of ticks) {
+    const x = xOf(tk, w, H);
+    ctx.beginPath(); ctx.moveTo(x, 12); ctx.lineTo(x, 12 + h); ctx.stroke();
+    ctx.fillText(fmtNs(tk), x, 10);
+  }
+}
+
+function drawPortRow(ctx, w, h, H, pv) {
+  const y = 5, bh = h - 10;
+  // background window base (green) shown behind everything
+  ctx.fillStyle = "rgba(47,125,79,.35)";
+  ctx.fillRect(6, y, w - 12, bh);
+  for (const iv of pv.intervals) {
+    const x0 = xOf(iv.lo, w, H), x1 = xOf(iv.hi, w, H);
+    let col = "rgba(107,92,255,.85)";        // skew margin
+    if (iv.kind === "tx") col = flowColor[iv.flow] || "#4ea1ff";
+    else if (iv.kind === "bg") col = "rgba(255,180,84,.9)";
+    ctx.fillStyle = col;
+    ctx.fillRect(x0, y, Math.max(1, x1 - x0), bh);
+  }
+}
+
+function niceTicks(H, n) {
+  const raw = H / n;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1,2,2.5,5,10].map((m)=>m*mag).find((s)=>s>=raw) || mag*10;
+  const out = [];
+  for (let x = 0; x <= H + 1; x += step) out.push(Math.round(x));
+  return out;
+}
+
+// --- Per-flow hop timing ----------------------------------------------------
+function wrap(ns, H) { let x = ns % H; if (x < 0) x += H; return x; }
+function wrapped(st, H) { return st.win_lo_ns < 0 || st.win_hi_ns > H; }
+
+function renderHopTiming() {
+  const t = payload.table, H = t.hyper_period_ns;
+  $("hopHint").textContent = "cycle 0; dashed red is the deadline";
+  const cv = $("flowCanvas");
+  const rowH = 34, labelW = 150, w = Math.max(880, (cv.parentElement.clientWidth || 900));
+  const h = rowH * t.flows.length + 28;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = w * dpr; cv.height = h * dpr;
+  cv.style.width = w + "px"; cv.style.height = h + "px";
+  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  const plotW = w - labelW - 14;
+  const X = (ns) => labelW + (ns / H) * plotW;
+  ctx.fillStyle = "#8b93a7"; ctx.font = "10px ui-sans-serif"; ctx.textAlign = "center";
+  for (const tk of niceTicks(H, 10)) {
+    ctx.fillText(fmtNs(tk), X(tk), 14);
+    ctx.strokeStyle = "#20242e"; ctx.beginPath();
+    ctx.moveTo(X(tk), 20); ctx.lineTo(X(tk), h); ctx.stroke();
+  }
+  t.flows.forEach((f, i) => {
+    const y = 24 + i * rowH;
+    ctx.textAlign = "left";
+    ctx.fillStyle = flowColor[f.id]; ctx.font = "600 11px ui-sans-serif";
+    ctx.fillText(f.id, 4, y + 11);
+    ctx.fillStyle = "#8b93a7"; ctx.font = "9px ui-sans-serif";
+    ctx.fillText("lat " + fmtNs(f.latency_ns), 4, y + 23);
+    f.stages.forEach((st) => {
+      const x0 = X(st.start_ns), x1 = X(st.end_ns);
+      ctx.fillStyle = flowColor[f.id];
+      ctx.fillRect(x0, y + 4, Math.max(2, x1-x0), 14);
+    });
+    const dl = f.offset_ns + f.deadline_ns;
+    if (dl <= H) {
+      ctx.strokeStyle = "#ff5c6c"; ctx.setLineDash([3,3]);
+      ctx.beginPath(); ctx.moveTo(X(dl), y+2); ctx.lineTo(X(dl), y+20); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // arrival
+    if (f.arrival_ns <= H) {
+      ctx.fillStyle = "#3ddc84";
+      const x = X(f.arrival_ns);
+      ctx.beginPath(); ctx.arc(x, y+11, 3, 0, 7); ctx.fill();
+    }
+  });
+  // hop table
+  const rows = [];
+  for (const f of t.flows) {
+    f.stages.forEach((st, si) => {
+      rows.push(`<tr>
+        <td class="mono" style="color:${flowColor[f.id]}">${escapeHtml(f.id)}</td>
+        <td class="mono">${si+1}/${f.stages.length}</td>
+        <td class="mono">${escapeHtml(st.node)} → ${escapeHtml(st.toward)}</td>
+        <td class="mono">q${st.queue}</td>
+        <td class="mono">${fmtNs(wrap(st.win_lo_ns,H),1)}${wrapped(st,H)?" †":""}</td>
+        <td class="mono">${fmtNs(st.start_ns,1)}</td>
+        <td class="mono">${fmtNs(st.end_ns,1)}</td>
+        <td class="mono">${fmtNs(st.win_hi_ns,1)}</td>
+        <td class="mono">${fmtNs(st.tx_ns,1)}</td>
+        <td class="mono">±${fmtNs(st.pad_ns,1)}</td>
+        <td class="mono">${fmtNs(st.bg_guard_ns,1)}</td></tr>`);
+    });
+  }
+  $("hopTable").innerHTML = `<thead><tr><th>flow</th><th>hop</th><th>port</th>
+    <th>queue</th><th>window opens</th><th>on wire</th><th>off wire</th>
+    <th>window closes</th><th>tx</th><th>skew ±</th><th>bg guard</th></tr></thead>
+    <tbody>${rows.join("")}</tbody>`;
+}
+
+function attachPortTips() {
+  const tip = $("tip");
+  document.querySelectorAll("#timeline canvas[data-port]").forEach((cv) => {
+    cv.onmousemove = (e) => {
+      const pv = payload.table.ports.find((x)=>x.key===cv.dataset.port);
+      const rect = cv.getBoundingClientRect();
+      const H = payload.table.hyper_period_ns;
+      const ns = ((e.clientX - rect.left - 6) / (rect.width - 12)) * H;
+      const hit = pv.intervals.find((iv) => ns >= iv.lo && ns < iv.hi);
+      let body;
+      if (hit) {
+        const f = payload.table.flows.find((x)=>x.id===hit.flow);
+        const st = f && f.stages[hit.stage];
+        body = `<b>${escapeHtml(hit.flow)}</b> hop ${hit.stage+1} · ${hit.kind}<br>
+          reserved ${fmtNs(hit.lo,1)} → ${fmtNs(hit.hi,1)}<br>` +
+          (hit.kind === "tx" && st ? `on wire ${fmtNs(st.start_ns,1)} → ${fmtNs(st.end_ns,1)}` : "");
+      } else {
+        body = `<b>background queue open</b><br>${fmtNs(ns,1)}`;
+      }
+      tip.innerHTML = body; tip.style.display = "block";
+      tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px";
+    };
+    cv.onmouseleave = () => { tip.style.display = "none"; };
+  });
+}
+
+// --- Flow table -------------------------------------------------------------
+function renderFlowTable() {
+  const t = payload.table;
+  const rows = t.flows.map((f) => {
+    const stages = f.stages.map((s) =>
+      `${escapeHtml(s.node)}→${escapeHtml(s.toward)}`).join(" ⟶ ");
+    const late = f.latency_ns > f.deadline_ns;
+    return `<tr>
+      <td class="mono" style="color:${flowColor[f.id]}">${escapeHtml(f.id)}</td>
+      <td class="mono">${stages}</td>
+      <td class="mono">${f.frame_bits} b</td>
+      <td class="mono">${fmtNs(f.period_ns)}</td>
+      <td class="mono">${fmtNs(f.deadline_ns)}</td>
+      <td class="mono">${fmtNs(f.offset_ns)}</td>
+      <td class="mono">${fmtNs(f.min_latency_ns)}</td>
+      <td class="mono" style="color:${late ? "var(--bad)" : "var(--ok)"}">${fmtNs(f.latency_ns)}</td>
+      <td class="mono">${fmtNs(f.slack_ns)}</td>
+      <td class="mono">${f.cycles_in_hyper}</td>
+    </tr>`;
+  }).join("");
+  $("flowTable").innerHTML = `<thead><tr>
+    <th>flow</th><th>route</th><th>frame</th><th>period</th><th>deadline</th>
+    <th>offset</th><th>min lat.</th><th>planned lat.</th><th>slack</th>
+    <th>cycles / H</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+// --- Port table -------------------------------------------------------------
+function renderPortTable() {
+  const t = payload.table, H = t.hyper_period_ns;
+  const rows = t.ports.map((pv) => {
+    const gaps = pv.gaps || [];
+    const totalGap = gaps.reduce((a,g)=>a+(g.hi-g.lo),0);
+    const largest = gaps.reduce((a,g)=>Math.max(a,g.hi-g.lo),0);
+    const bgOpen = 100*(pv.capacity_ns - pv.reserved_ns)/pv.capacity_ns;
+    const hasBg = payload.sim && payload.sim.background[pv.key];
+    return `<tr>
+      <td class="mono">${escapeHtml(pv.node)} → ${escapeHtml(pv.toward)}</td>
+      <td class="mono">${fmtNs(pv.control_ns)}</td>
+      <td class="mono">${fmtNs(pv.margin_ns)}</td>
+      <td class="mono">${pct(pv.util_pct)}</td>
+      <td class="mono">${pct(bgOpen)}</td>
+      <td class="mono">${gaps.length}</td>
+      <td class="mono">${fmtNs(largest)}</td>
+      <td class="mono">${hasBg ? pv.background_frames : "–"}</td>
+      <td class="mono">${hasBg ? fmtNs(pv.background_ns) : "–"}</td>
+    </tr>`;
+  }).join("");
+  $("portTable").innerHTML = `<thead><tr>
+    <th>port</th><th>control</th><th>margin (skew+bg guard)</th><th>reserved</th>
+    <th>bg open</th><th>bg gaps</th><th>largest gap</th>
+    <th>bg frames / H (sim)</th><th>bg service / H (sim)</th>
+    </tr></thead><tbody>${rows}</tbody>`;
+}
+
+// --- Simulator --------------------------------------------------------------
+function renderSim() {
+  const sim = payload.sim;
+  if (!sim) { $("simSection").style.display = "none"; return; }
+  $("simSection").style.display = "block";
+  const flows = Object.keys(sim.cycles);
+  const ok = sim.mismatches === 0 && sim.deadlines_missed === 0 &&
+             sim.control_overlaps === 0 && sim.background_collisions === 0;
+  $("simHint").textContent = `${flows.length} flows`;
+  const maxJit = sim.max_jitter_ns;
+  const rows = flows.sort().map((id) => {
+    const mn = sim.min_latency_ns[id], mx = sim.max_latency_ns[id];
+    return `<tr><td class="mono" style="color:${flowColor[id]}">${escapeHtml(id)}</td>
+      <td class="mono">${sim.cycles[id]}</td>
+      <td class="mono">${fmtNs(mn)}</td>
+      <td class="mono">${fmtNs(mx)}</td>
+      <td class="mono">${fmtNs(mx - mn)}</td></tr>`;
+  }).join("");
+  const bgRows = Object.entries(sim.background || {}).slice(0, 40).map(([k, v]) =>
+    `<tr><td class="mono">${escapeHtml(k)}</td><td class="mono">${v.frames}</td>
+     <td class="mono">${fmtNs(v.service_ns)}</td></tr>`).join("");
+  $("simBody").innerHTML = `
+    <div class="row" style="gap:18px;margin-bottom:12px">
+      <span class="pill ${ok ? "ok" : "bad"}">${ok ? "all frames match the table" : "FAILURES"}</span>
+      <span>mismatches <b class="${sim.mismatches?"err":"muted"}">${sim.mismatches}</b></span>
+      <span>deadline misses <b class="${sim.deadlines_missed?"err":"muted"}">${sim.deadlines_missed}</b></span>
+      <span>control overlaps <b class="${sim.control_overlaps?"err":"muted"}">${sim.control_overlaps}</b></span>
+      <span>background collisions <b class="${sim.background_collisions?"err":"muted"}">${sim.background_collisions}</b></span>
+      <span>max jitter <b>${fmtNs(maxJit)}</b></span>
+    </div>
+    ${sim.first_mismatch ? `<div class="err">first mismatch: ${escapeHtml(sim.first_mismatch)}</div>` : ""}
+    <div style="overflow:auto"><table class="flowTable"><thead><tr>
+      <th>flow</th><th>cycles</th><th>min latency</th><th>max latency</th><th>jitter</th>
+      </tr></thead><tbody>${rows}</tbody></table></div>
+    ${bgRows ? `<h2 style="margin-top:16px;font-size:12px;color:var(--muted)">background service</h2>
+      <div style="overflow:auto"><table class="flowTable"><thead><tr>
+      <th>port</th><th>frames</th><th>service time</th></tr></thead><tbody>${bgRows}</tbody></table></div>` : ""}`;
+}
+
+window.addEventListener("resize", () => { if (payload && payload.table) { renderGateTimeline(); renderHopTiming(); } });
+init();
+</script>
+</body>
+</html>
