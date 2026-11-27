@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>TSN 发送时间表</title>
+<style>
+  :root { --bg:#0f1419; --panel:#1a2230; --line:#2c3a4f; --txt:#d7e0ea; --dim:#8496ab;
+          --ctrl:#4aa3ff; --margin:#ff5f6d; --bgok:#3fbf6f; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:13px/1.5 "SF Mono",Menlo,monospace; }
+  header { padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line);
+           display:flex; gap:24px; flex-wrap:wrap; align-items:baseline; }
+  header b { color:#fff; font-size:15px; }
+  header .stat { color:var(--dim); } header .stat b { color:var(--txt); font-size:13px; }
+  .bad { color:var(--margin) !important; }
+  section { margin:14px 16px; padding:12px; background:var(--panel); border:1px solid var(--line); border-radius:6px; }
+  h2 { margin:0 0 8px; font-size:13px; color:#fff; }
+  select { background:var(--bg); color:var(--txt); border:1px solid var(--line); padding:3px 6px; }
+  canvas { display:block; width:100%; background:var(--bg); border:1px solid var(--line); border-radius:4px; margin:6px 0; }
+  table { border-collapse:collapse; margin-top:6px; }
+  th,td { border:1px solid var(--line); padding:2px 8px; text-align:right; }
+  th { color:var(--dim); font-weight:normal; }
+  td.l,th.l { text-align:left; }
+  .legend { display:flex; gap:16px; color:var(--dim); margin:4px 0; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+  .bar { height:8px; border-radius:2px; display:inline-block; vertical-align:middle; }
+  .muted { color:var(--dim); }
+</style>
+</head>
+<body>
+<header id="hdr"></header>
+
+<section>
+  <h2>各出口总览(一个超周期内:红=控制窗口,粉=时钟余量,绿=背景可用)</h2>
+  <canvas id="overview" height="120"></canvas>
+</section>
+
+<section>
+  <h2>出口时间轴 — 各队列开关 <select id="portSel"></select> <span id="portStats" class="muted"></span></h2>
+  <div class="legend">
+    <span><span class="sw" style="background:var(--ctrl)"></span>控制窗口(按流着色)</span>
+    <span><span class="sw" style="background:var(--margin);opacity:.45"></span>时钟余量(被占掉的带宽)</span>
+    <span><span class="sw" style="background:var(--bgok);opacity:.35"></span>背景流量可用时间</span>
+  </div>
+  <canvas id="portCanvas" height="300"></canvas>
+</section>
+
+<section>
+  <h2>控制流逐跳时刻 <select id="flowSel"></select> <span id="flowStats" class="muted"></span></h2>
+  <canvas id="flowCanvas" height="180"></canvas>
+  <div id="flowTable"></div>
+</section>
+
+<section>
+  <h2>背景流量带宽</h2>
+  <div id="bgTable"></div>
+</section>
+
+<script>
+const NS=1, US=1000;
+const fmt=t=> t>=1000 ? (t/1000).toFixed(1)+"µs" : t+"ns";
+const flowColor=id=>`hsl(${(id*67)%360} 70% 55%)`;
+let D=null;
+
+async function main(){
+  D=await (await fetch('/api/data')).json();
+  renderHeader(); renderOverview(); initPortSel(); initFlowSel(); renderBg();
+}
+function renderHeader(){
+  const s=D.scenario,sch=D.schedule,r=D.report;
+  const ok=r.totalMisses===0&&r.totalMismatch===0;
+  document.getElementById('hdr').innerHTML=`
+    <b>TSN 发送时间表 — ${s.name}</b>
+    <span class="stat">超周期 <b>${fmt(sch.hyperperiod)}</b></span>
+    <span class="stat">时钟余量 <b>±${fmt(sch.margin)}</b></span>
+    <span class="stat">控制流 <b>${s.flows.length}</b></span>
+    <span class="stat">背景流 <b>${s.bgFlows.length}</b></span>
+    <span class="stat">仿真 <b>${r.cycles}</b> 周期</span>
+    <span class="stat">超时 <b class="${r.totalMisses?'bad':''}">${r.totalMisses}</b></span>
+    <span class="stat">与表不符 <b class="${r.totalMismatch?'bad':''}">${r.totalMismatch}</b></span>
+    <span class="stat">${ok?'<b style="color:var(--bgok)">✓ 全部准时且与表一致</b>':'<b class="bad">✗ 存在偏差</b>'}</span>`;
+}
+function setup(cv,h){
+  const w=cv.clientWidth,dpr=window.devicePixelRatio||1;
+  cv.width=w*dpr; cv.height=h*dpr; cv.style.height=h+'px';
+  const ctx=cv.getContext('2d'); ctx.scale(dpr,dpr);
+  return [ctx,w,h];
+}
+const PAD=46;
+function xscale(w,H){ return t=>PAD+(w-PAD-8)*t/H; }
+
+function renderOverview(){
+  const cv=document.getElementById('overview');
+  const lanes=D.ports.length, lh=Math.max(8,Math.min(20,280/Math.max(1,lanes)));
+  const [ctx,w]=setup(cv,lanes*lh+16);
+  const H=D.schedule.hyperperiod, X=xscale(w,H), M=D.schedule.margin;
+  ctx.font='10px Menlo';
+  D.ports.forEach((p,i)=>{
+    const y=8+i*lh;
+    ctx.fillStyle='#8496ab';
+    ctx.fillText(`${nodeName(p.node)}→L${p.link}`,4,y+lh-2);
+    // background available
+    ctx.fillStyle='rgba(63,191,111,.25)';
+    (p.bgBlocks||[]).forEach(b=>ctx.fillRect(X(b[0]),y,X(b[1])-X(b[0]),lh-2));
+    // margin then control
+    (p.windows||[]).forEach(wn=>{
+      ctx.fillStyle='rgba(255,95,109,.4)';
+      ctx.fillRect(X(wn.start-M),y,X(wn.end+M)-X(wn.start-M),lh-2);
+      ctx.fillStyle=flowColor(wn.flow);
+      ctx.fillRect(X(wn.start),y,Math.max(1,X(wn.end)-X(wn.start)),lh-2);
+    });
+  });
+}
+function nodeName(id){ const n=D.scenario.nodes[id]; return n?n.name:('n'+id); }
+
+function initPortSel(){
+  const sel=document.getElementById('portSel');
+  D.ports.forEach((p,i)=>{
+    const o=document.createElement('option');
+    o.value=i; o.textContent=`出口 ${nodeName(p.node)} → 链路${p.link} (${(p.windows||[]).length}窗)`;
+    sel.appendChild(o);
+  });
+  sel.onchange=()=>renderPort(+sel.value);
+  renderPort(0);
+}
+function renderPort(idx){
+  const p=D.ports[idx], H=D.schedule.hyperperiod, M=D.schedule.margin;
+  const cv=document.getElementById('portCanvas');
+  const queues=[7,6,5,4,3,2,1,0], lh=26;
+  const [ctx,w]=setup(cv,queues.length*lh+30);
+  const X=xscale(w,H);
+  ctx.font='10px Menlo';
+  queues.forEach((q,row)=>{
+    const y=10+row*lh;
+    ctx.fillStyle='#8496ab'; ctx.fillText('Q'+q,14,y+lh/2+3);
+    ctx.strokeStyle='#2c3a4f'; ctx.beginPath(); ctx.moveTo(PAD,y+lh-4); ctx.lineTo(w-8,y+lh-4); ctx.stroke();
+    if(q<=2){ // background queues: open during bg blocks
+      ctx.fillStyle='rgba(63,191,111,.3)';
+      (p.bgBlocks||[]).forEach(b=>ctx.fillRect(X(b[0]),y+4,X(b[1])-X(b[0]),lh-10));
+    }
+  });
+  (p.windows||[]).forEach(wn=>{
+    const row=queues.indexOf(wn.queue); if(row<0)return;
+    const y=10+row*lh;
+    ctx.fillStyle='rgba(255,95,109,.4)';
+    ctx.fillRect(X(wn.start-M),y+4,X(wn.end+M)-X(wn.start-M),lh-10);
+    ctx.fillStyle=flowColor(wn.flow);
+    ctx.fillRect(X(wn.start),y+4,Math.max(1.5,X(wn.end)-X(wn.start)),lh-10);
+    if(X(wn.end)-X(wn.start)>26){
+      ctx.fillStyle='#0f1419';
+      ctx.fillText('f'+wn.flow+'.'+wn.instance, X(wn.start)+3, y+lh/2+3);
+    }
+  });
+  // time ruler
+  ctx.fillStyle='#8496ab';
+  const step=H/10;
+  for(let t=0;t<=H;t+=step){ ctx.fillText(fmt(t),X(t)-8,queues.length*lh+22); }
+  const st=document.getElementById('portStats');
+  st.textContent=`控制 ${(p.ctrlUtil*100).toFixed(1)}% · 余量 ${(p.marginUtil*100).toFixed(1)}% · 背景实测 ${(p.bgUtil*100).toFixed(1)}% · 背景连续块 ${p.bgBlockCount} 个,最大 ${fmt(p.largestBgBlock)}`;
+}
+
+function initFlowSel(){
+  const sel=document.getElementById('flowSel');
+  D.schedule.flows.forEach((f,i)=>{
+    const sc=D.scenario.flows[f.flowId];
+    const o=document.createElement('option');
+    o.value=i; o.textContent=`${sc.name}: ${nodeName(sc.src)}→${nodeName(sc.dst)} 周期${fmt(sc.period)} 截止${fmt(sc.deadline)}`;
+    sel.appendChild(o);
+  });
+  sel.onchange=()=>renderFlow(+sel.value);
+  renderFlow(0);
+}
+function renderFlow(idx){
+  const fs=D.schedule.flows[idx], sc=D.scenario.flows[fs.flowId];
+  const rep=(D.report.flows||[]).find(x=>x.flowId===fs.flowId);
+  const H=D.schedule.hyperperiod, M=D.schedule.margin;
+  const nHop=fs.instances[0].hops.length, lh=26;
+  const cv=document.getElementById('flowCanvas');
+  const [ctx,w]=setup(cv,nHop*lh+34);
+  const X=xscale(w,H);
+  ctx.font='10px Menlo';
+  for(let h=0;h<nHop;h++){
+    const y=8+h*lh, hp=fs.instances[0].hops[h];
+    ctx.fillStyle='#8496ab'; ctx.fillText(`${nodeName(hp.node)}→L${hp.link}`,2,y+lh/2+3);
+    ctx.strokeStyle='#2c3a4f'; ctx.beginPath(); ctx.moveTo(PAD,y+lh-4); ctx.lineTo(w-8,y+lh-4); ctx.stroke();
+  }
+  fs.instances.forEach(inst=>{
+    inst.hops.forEach((hp,h)=>{
+      const y=8+h*lh;
+      ctx.fillStyle='rgba(255,95,109,.35)';
+      ctx.fillRect(X(hp.start-M),y+4,X(hp.end+M)-X(hp.start-M),lh-10);
+      ctx.fillStyle=flowColor(fs.flowId);
+      ctx.fillRect(X(hp.start),y+4,Math.max(1.5,X(hp.end)-X(hp.start)),lh-10);
+    });
+    // release & deadline markers
+    ctx.strokeStyle='rgba(63,191,111,.8)'; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(X(inst.release),4); ctx.lineTo(X(inst.release),nHop*lh); ctx.stroke();
+    ctx.strokeStyle='rgba(255,95,109,.8)';
+    ctx.beginPath(); ctx.moveTo(X(inst.release+sc.deadline),4); ctx.lineTo(X(inst.release+sc.deadline),nHop*lh); ctx.stroke();
+    ctx.setLineDash([]);
+  });
+  ctx.fillStyle='#3fbf6f'; ctx.fillText('绿线=释放',PAD,nHop*lh+18);
+  ctx.fillStyle='#ff5f6d'; ctx.fillText('红线=截止',PAD+70,nHop*lh+18);
+  document.getElementById('flowStats').textContent=
+    `调度抖动 ${fmt(fs.jitter)}`+(rep?` · 实测 ${rep.count} 包,时延 ${fmt(rep.minE2E)}~${fmt(rep.maxE2E)},抖动 ${fmt(rep.jitter)},超时 ${rep.misses}`:'');
+  let rows=fs.instances.map(inst=>{
+    const slack=sc.deadline-inst.e2e;
+    return `<tr><td>${inst.instance}</td><td>${fmt(inst.release)}</td><td>${fmt(inst.arrival)}</td>
+      <td>${fmt(inst.e2e)}</td><td>${fmt(sc.deadline)}</td><td class="${slack<0?'bad':''}">${fmt(slack)}</td></tr>`;
+  }).join('');
+  document.getElementById('flowTable').innerHTML=
+    `<table><tr><th>实例</th><th>释放</th><th>到达</th><th>端到端时延</th><th>截止时间</th><th>余量</th></tr>${rows}</table>`;
+}
+
+function renderBg(){
+  const simT=D.report.simTime/1e9;
+  let rows=(D.report.bg||[]).map(b=>{
+    const sc=D.scenario.bgFlows[b.flowId];
+    const ach=b.achievedBps/1e6, off=sc.offeredBps/1e6;
+    return `<tr><td class="l">${sc.name}</td><td class="l">${nodeName(sc.src)}→${nodeName(sc.dst)}</td>
+      <td>Q${sc.class}</td><td>${off.toFixed(1)} Mb/s</td>
+      <td><span class="bar" style="width:${Math.min(140,ach/off*140)}px;background:var(--bgok)"></span> ${ach.toFixed(1)} Mb/s</td></tr>`;
+  }).join('');
+  let portRows=D.ports.filter(p=>p.bgUtil>0.0005||p.ctrlUtil>0).map(p=>{
+    const pct=x=>(x*100).toFixed(1)+'%';
+    return `<tr><td class="l">${nodeName(p.node)}→L${p.link}</td>
+      <td>${pct(p.ctrlUtil)}</td><td>${pct(p.marginUtil)}</td>
+      <td><span class="bar" style="width:${Math.min(140,p.bgUtil*140)}px;background:var(--bgok)"></span> ${pct(p.bgUtil)}</td>
+      <td>${p.bgBlockCount}</td><td>${fmt(p.largestBgBlock)}</td></tr>`;
+  }).join('');
+  document.getElementById('bgTable').innerHTML=`
+    <table><tr><th class="l">背景流</th><th class="l">路径</th><th>队列</th><th>请求带宽</th><th>实际拿到</th></tr>${rows}</table>
+    <h2 style="margin-top:12px">各出口带宽分配(余量占掉的带宽)</h2>
+    <table><tr><th class="l">出口</th><th>控制</th><th>时钟余量</th><th>背景实测</th><th>背景块数</th><th>最大连续块</th></tr>${portRows}</table>`;
+}
+main();
+</script>
+</body>
+</html>
